@@ -11,7 +11,10 @@ use Intervention\Image\Alignment;
 use Intervention\Image\Colors\Rgb\Color;
 use Intervention\Image\Direction;
 use Intervention\Image\Drivers\Gd\Driver;
+use Intervention\Image\Format;
 use Intervention\Image\ImageManager;
+use Intervention\Image\Interfaces\EncoderInterface;
+use Intervention\Image\MediaType;
 use Intervention\Image\Typography\FontFactory;
 use hulang\image\Exception as ImageException;
 
@@ -42,6 +45,13 @@ class Image
      * @var array
      */
     protected $info;
+
+    /**
+     * 原图片路径（save() 不传路径时用来覆盖原文件）
+     *
+     * @var string
+     */
+    protected $path;
 
     /**
      * 图片管理器（全局复用，避免重复创建驱动）
@@ -80,6 +90,9 @@ class Image
             'type'   => image_type_to_extension($info[2], false),
             'mime'   => $info['mime'],
         ];
+
+        //记住原文件路径，供 save() 不传路径时覆盖原图
+        $this->path = $file->getPathname();
 
         //交给 Intervention 解码（GIF 动画会解码成多帧）
         try {
@@ -124,16 +137,106 @@ class Image
     }
 
     /**
+     * 归一化目标图片类型
+     *
+     * 不传类型时沿用源文件类型；jpeg / pjpeg 统一写成 jpg / pjpg，
+     * 因为底层扩展名编码器对两种写法都认，这里只做一次收敛。
+     *
+     * @param null|string $type 目标类型
+     * @return string 归一化后的类型
+     */
+    protected function normalizeType($type = null)
+    {
+        if (is_null($type)) {
+            $type = $this->info['type'];
+        }
+
+        $type = strtolower((string) $type);
+        $map  = [
+            'jpeg'  => 'jpg',
+            'pjpeg' => 'pjpg',
+            'tif'   => 'tiff',
+            'heif'  => 'heic',
+        ];
+
+        return $map[$type] ?? $type;
+    }
+
+    /**
+     * 按目标格式组装编码参数
+     *
+     * 先给出该格式的默认参数（质量 / 隔行 / 渐进），再用调用方传入的
+     * `$options` 覆盖同名项，因此 `strip`、`indexed` 这类格式专属参数
+     * 也能直接透传给底层编码器。
+     *
+     * @param string      $type      目标类型
+     * @param integer     $quality   质量 0-100
+     * @param null|bool   $interlace 是否隔行 / 渐进，null 表示不传该参数
+     * @param array       $options   调用方补充或覆盖的编码参数
+     * @return array 可直接展开成命名参数的编码选项
+     */
+    protected function encoderOptions($type, $quality = 80, $interlace = null, array $options = [])
+    {
+        $defaults = [];
+
+        switch (strtolower((string) $type)) {
+            case 'jpg':
+            case 'pjpg':
+                //JPEG 支持质量与渐进式
+                $defaults['quality'] = (int) $quality;
+                if (null !== $interlace) {
+                    $defaults['progressive'] = (bool) $interlace;
+                }
+                break;
+
+            case 'webp':
+            case 'avif':
+            case 'heic':
+            case 'tiff':
+            case 'jp2':
+            case 'jxl':
+                //这些格式只有质量参数（能否编码取决于驱动，GD 只有 webp / avif）
+                $defaults['quality'] = (int) $quality;
+                break;
+
+            case 'png':
+            case 'gif':
+                //PNG / GIF 无损，只有隔行参数
+                if (null !== $interlace) {
+                    $defaults['interlaced'] = (bool) $interlace;
+                }
+                break;
+
+            default:
+                //bmp / ico 等无参数格式
+                break;
+        }
+
+        //调用方显式传入的参数优先
+        return array_merge($defaults, $options);
+    }
+
+    /**
      * 保存图像
      *
-     * @param string      $pathname  图像保存路径名称
+     * 编码与写盘一步完成，路径不存在或不可写会抛异常。
+     * 不传路径时直接覆盖原文件，格式仍沿用源文件类型。
+     *
+     * @param null|string $pathname  图像保存路径名称，不传则覆盖原文件
      * @param null|string $type      图像类型
-     * @param int         $quality   图像质量（JPEG / WebP 有效）
-     * @param bool        $interlace 是否对 JPEG 图像设置隔行扫描
+     * @param int         $quality   图像质量（JPEG / WebP / AVIF 有效）
+     * @param bool        $interlace 是否对 JPEG / PNG / GIF 设置隔行扫描
+     * @param array       $options   其它编码参数，如 ['strip' => true]，
+     *                               同名参数会覆盖上面按格式算出的默认值
      * @return $this
      */
-    public function save($pathname, $type = null, $quality = 80, $interlace = true)
+    public function save($pathname = null, $type = null, $quality = 80, $interlace = true, array $options = [])
     {
+        //不传保存路径时直接覆盖原文件
+        if (is_null($pathname)) {
+            $pathname = $this->path;
+        }
+
         //自动获取图像类型
         if (is_null($type)) {
             $type = $this->info['type'];
@@ -145,20 +248,11 @@ class Image
             $type = 'jpg';
         }
 
-        //按不同格式准备编码参数
-        $options = [];
-        if (in_array($type, ['jpg', 'webp'], true)) {
-            $options['quality'] = (int) $quality;
-        }
-        if ('jpg' == $type) {
-            $options['progressive'] = (bool) $interlace;
-        }
-        if (in_array($type, ['png', 'gif'], true)) {
-            $options['interlaced'] = (bool) $interlace;
-        }
+        //按格式组装编码参数（quality / progressive / interlaced，以及调用方补充的 strip 等）
+        $encoderOptions = $this->encoderOptions($type, $quality, $interlace, $options);
 
         //编码并写入文件（GIF 动画会保留所有帧）
-        $encoded = $this->im->encodeUsingFileExtension($type, ...$options);
+        $encoded = $this->im->encodeUsingFileExtension($type, ...$encoderOptions);
         $encoded->save($pathname);
 
         return $this;
@@ -167,14 +261,23 @@ class Image
     /**
      * http 输出图片
      *
+     * 默认按源文件格式输出；也可以指定类型（如 webp）当场转码输出。
+     *
+     * 注意：输出后直接 exit，只能放在脚本最后一步。
+     *
+     * @param null|string $type    输出类型，不传沿用源文件类型
+     * @param integer     $quality 质量 0-100（JPEG / WebP / AVIF 有效）
+     * @param array       $options 其它编码参数
      * @return void
      */
-    public function output()
+    public function output($type = null, $quality = 80, array $options = [])
     {
-        $type = $this->info['type'];
-        $type = 'jpeg' == $type ? 'jpg' : $type;
-        header("content-type: image/{$type}");
-        echo $this->im->encodeUsingFileExtension($type)->toString();
+        //先编码拿到数据与真实 MIME，再发头
+        $encoded = $this->encoded($type, $quality, $options);
+
+        header('Content-Type: ' . $encoded->mediaType());
+        header('Content-Length: ' . $encoded->size());
+        echo (string) $encoded;
         exit;
     }
 
@@ -513,30 +616,211 @@ class Image
      * 适合直接输出到浏览器、上传到对象存储，或塞进响应体，省掉中间临时文件。
      *
      * @param null|string $type    图片类型，如 jpg、png、webp；不传则沿用源文件类型
-     * @param integer     $quality 质量 0-100，只对 JPEG / WebP 生效
+     * @param integer     $quality 质量 0-100，对 JPEG / WebP / AVIF 生效
+     * @param array       $options 其它编码参数，如 ['strip' => true]（去掉 EXIF）
      * @return string 编码后的二进制字符串
      */
-    public function encode($type = null, $quality = 80)
+    public function encode($type = null, $quality = 80, array $options = [])
     {
-        //不指定类型时沿用源文件类型
-        if (is_null($type)) {
-            $type = $this->info['type'];
-        } else {
-            $type = strtolower($type);
-        }
-        //JPEG 统一写成 jpg
-        if ('jpeg' == $type) {
-            $type = 'jpg';
-        }
-
-        //只有 JPEG / WebP 支持质量参数
-        $options = [];
-        if (in_array($type, ['jpg', 'webp'], true)) {
-            $options['quality'] = (int) $quality;
-        }
-
         //编码后按字符串返回
-        return (string) $this->im->encodeUsingFileExtension($type, ...$options);
+        return (string) $this->encoded($type, $quality, $options);
+    }
+
+    /**
+     * 返回编码后的图像对象（Intervention 的 EncodedImage）
+     *
+     * 这是给进阶用法留的出口：需要自己决定怎么处理编码结果时用它，
+     * 可以直接强转字符串、存盘、转 data uri / base64 / stream，也能读到真实 MIME：
+     * ~~~
+     * $encoded = $image->encoded('webp', 75);
+     * echo $encoded;                       // 二进制
+     * $encoded->save('./a.webp');           // 存盘
+     * (string) $encoded->toDataUri();       // data uri
+     * $encoded->mediaType();                // image/webp
+     * ~~~
+     *
+     * @param null|string $type    目标类型，不传沿用源文件类型
+     * @param integer     $quality 质量 0-100
+     * @param array       $options 其它编码参数
+     * @return \Intervention\Image\EncodedImage
+     */
+    public function encoded($type = null, $quality = 80, array $options = [])
+    {
+        //按扩展名选编码器，返回原始编码对象
+        $type = $this->normalizeType($type);
+
+        return $this->im->encodeUsingFileExtension($type, ...$this->encoderOptions($type, $quality, null, $options));
+    }
+
+    /**
+     * 按文件扩展名编码（jpg、png、webp、avif、bmp、gif……）
+     *
+     * 与 encode() 等价，只是名字和底层 API 对齐，方便从 Intervention 文档直接照搬。
+     *
+     * @param null|string $extension 扩展名，如 'webp'；不传沿用源文件类型
+     * @param integer     $quality   质量 0-100
+     * @param array       $options   其它编码参数
+     * @return string 编码后的二进制字符串
+     */
+    public function encodeUsingFileExtension($extension = null, $quality = 80, array $options = [])
+    {
+        //扩展名不传时沿用源文件类型
+        $extension = $this->normalizeType($extension);
+
+        return (string) $this->im->encodeUsingFileExtension($extension, ...$this->encoderOptions($extension, $quality, null, $options));
+    }
+
+    /**
+     * 按 Format 编码（`Intervention\Image\Format` 枚举，也可传 'jpg' 这类字符串）
+     *
+     * ~~~
+     * use Intervention\Image\Format;
+     *
+     * $image->encodeUsingFormat(Format::WEBP, 75);
+     * $image->encodeUsingFormat('png');
+     * ~~~
+     *
+     * @param \Intervention\Image\Format|string $format 目标格式
+     * @param integer                           $quality 质量 0-100
+     * @param array                             $options 其它编码参数
+     * @return string 编码后的二进制字符串
+     */
+    public function encodeUsingFormat($format, $quality = 80, array $options = [])
+    {
+        //字符串 / Format / MediaType / FileExtension 都能进来
+        $format = Format::create($format);
+        $type   = $format->fileExtension()->value;
+
+        return (string) $this->im->encodeUsingFormat($format, ...$this->encoderOptions($type, $quality, null, $options));
+    }
+
+    /**
+     * 按 MIME 类型编码，例如 'image/webp'、'image/jpeg'
+     *
+     * ~~~
+     * $image->encodeUsingMediaType('image/webp', 75);
+     * ~~~
+     *
+     * @param string|\Intervention\Image\MediaType $mediaType MIME 类型
+     * @param integer                              $quality   质量 0-100
+     * @param array                                $options   其它编码参数
+     * @return string 编码后的二进制字符串
+     */
+    public function encodeUsingMediaType($mediaType, $quality = 80, array $options = [])
+    {
+        //字符串或 MediaType 枚举都可以
+        $mediaType = MediaType::create($mediaType);
+        $type      = $mediaType->fileExtension()->value;
+
+        return (string) $this->im->encodeUsingMediaType($mediaType, ...$this->encoderOptions($type, $quality, null, $options));
+    }
+
+    /**
+     * 按目标文件路径编码（只取扩展名决定格式，不会写文件）
+     *
+     * 和 save() 的区别：save() 会真的写盘，这里只负责"按这个路径的格式编码"，
+     * 适合拿到二进制后自己再上传到对象存储。
+     * ~~~
+     * $binary = $image->encodeUsingPath('./out/cover.webp', 75);
+     * ~~~
+     *
+     * @param string  $path    目标文件路径，仅用于判断格式
+     * @param integer $quality 质量 0-100
+     * @param array   $options 其它编码参数
+     * @return string 编码后的二进制字符串
+     * @throws ImageException 路径没有扩展名时抛出
+     */
+    public function encodeUsingPath($path, $quality = 80, array $options = [])
+    {
+        //只从扩展名判断格式
+        $type = $this->normalizeType(pathinfo($path, PATHINFO_EXTENSION));
+
+        if ('' === $type) {
+            throw new ImageException('Unable to detect image format from path');
+        }
+
+        return (string) $this->im->encodeUsingPath($path, ...$this->encoderOptions($type, $quality, null, $options));
+    }
+
+    /**
+     * 用指定的编码器对象编码
+     *
+     * 想精细控制编码器时用它，参数都在对象构造时给定：
+     * ~~~
+     * use Intervention\Image\Encoders\WebpEncoder;
+     *
+     * $image->encodeUsingEncoder(new WebpEncoder(quality: 65, strip: true));
+     * ~~~
+     *
+     * @param \Intervention\Image\Interfaces\EncoderInterface $encoder 编码器对象
+     * @return string 编码后的二进制字符串
+     */
+    public function encodeUsingEncoder(EncoderInterface $encoder)
+    {
+        //底层直接接受编码器对象
+        return (string) $this->im->encode($encoder);
+    }
+
+    /**
+     * 编码成 data uri（`data:image/webp;base64,....`）
+     *
+     * 小图直接塞进 html / css / json 时用，省一次请求。
+     *
+     * @param null|string $type    目标类型，不传沿用源文件类型
+     * @param integer     $quality 质量 0-100
+     * @param array       $options 其它编码参数
+     * @return string data uri 字符串
+     */
+    public function dataUri($type = null, $quality = 80, array $options = [])
+    {
+        //编码后包成 base64 data uri
+        return (string) $this->encoded($type, $quality, $options)->toDataUri();
+    }
+
+    /**
+     * 编码成 base64 字符串（不带 `data:` 前缀）
+     *
+     * @param null|string $type    目标类型，不传沿用源文件类型
+     * @param integer     $quality 质量 0-100
+     * @param array       $options 其它编码参数
+     * @return string base64 字符串
+     */
+    public function base64($type = null, $quality = 80, array $options = [])
+    {
+        //仅做 base64，不拼前缀
+        return $this->encoded($type, $quality, $options)->toBase64();
+    }
+
+    /**
+     * 编码后转成流资源（resource）
+     *
+     * 直接交给 `fwrite`、`stream_copy_to_stream`，或者塞进需要流的上传 / 下载逻辑。
+     *
+     * @param null|string $type    目标类型，不传沿用源文件类型
+     * @param integer     $quality 质量 0-100
+     * @param array       $options 其它编码参数
+     * @return resource 图像流
+     */
+    public function stream($type = null, $quality = 80, array $options = [])
+    {
+        //底层用临时流承载编码结果
+        return $this->encoded($type, $quality, $options)->toStream();
+    }
+
+    /**
+     * 返回编码后的真实 MIME 类型
+     *
+     * mime() 读的是源文件类型，这个方法读的是"编码成目标格式后"的 MIME，
+     * 发 Content-Type 头时用这个更准。
+     *
+     * @param null|string $type    目标类型，不传沿用源文件类型
+     * @param integer     $quality 质量 0-100
+     * @return string 如 image/webp
+     */
+    public function encodedMime($type = null, $quality = 80)
+    {
+        //编码对象的 mediaType 就是标准 MIME
+        return $this->encoded($type, $quality)->mediaType();
     }
 
     /**

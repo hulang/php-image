@@ -24,6 +24,7 @@
 - 新增尺寸与变换方法：`resizeCanvas() / cover() / contain()`、`insert()`（按坐标自由贴图）、`encode()`（直接返回二进制、不写文件）；
 - 新增动图方法：`count() / isAnimated() / loops() / setLoops() / removeAnimation() / sliceAnimation()`；
 - 新增元信息方法：`resolution() / setResolution()`（DPI）、`colors()`（提取主色）；
+- 新增图片输出方法（对齐 Intervention「Image Output」）：`encoded() / encodeUsingFileExtension() / encodeUsingFormat() / encodeUsingMediaType() / encodeUsingPath() / encodeUsingEncoder() / dataUri() / base64() / stream() / encodedMime()`；`save()` 支持不传路径覆盖原图、第五个参数透传编码参数（`strip`、`indexed` 等），`output()` 支持指定类型当场转码；
 - 以上方法在 `Image` 上是链式调用，在 `ImageKit` 上都有对应的静态一步到位版本；
 - `open()` 接受 `\SplFileInfo` 或字符串路径，异常类型仍是 `hulang\image\Exception`。
 
@@ -143,6 +144,94 @@ $binary = \hulang\ImageKit::encode('./a.jpg', 'webp', 80);
     ->save('./b.jpg');
 ~~~
 
+## 图片输出（编码）
+
+对应 Intervention 4.x 文档的 [Image Output](https://image.intervention.io/v4/basics/image-output) 一节，五种编码入口 + 编码结果的各种用法都已接通，方法名和底层 API 保持一致，文档里的例子可以直接照搬。
+
+`Image` 上按扩展名 / 格式 / MIME / 路径 / 编码器对象编码，都返回二进制字符串（不落盘）：
+
+~~~
+use Intervention\Image\Format;
+use Intervention\Image\Encoders\WebpEncoder;
+
+//按扩展名（等同于 encode()）
+$webp = \hulang\Image::open('./a.jpg')->encodeUsingFileExtension('webp', 70);
+
+//按 Format 枚举，也可以直接传 'png' 这类格式名
+$png = \hulang\Image::open('./a.jpg')->encodeUsingFormat(Format::PNG);
+
+//按 MIME 类型
+$webp = \hulang\Image::open('./a.jpg')->encodeUsingMediaType('image/webp', 60);
+
+//按目标文件路径（只取扩展名，不会写文件）
+$avif = \hulang\Image::open('./a.jpg')->encodeUsingPath('./out/cover.avif', 60);
+
+//用编码器对象，参数在构造时给（strip 可去掉 EXIF）
+$webp = \hulang\Image::open('./a.jpg')->encodeUsingEncoder(new WebpEncoder(quality: 65, strip: true));
+~~~
+
+需要自己决定编码结果怎么处理时，`encoded()` 直接返回 Intervention 的 `EncodedImage`：
+
+~~~
+$encoded = \hulang\Image::open('./a.jpg')->encoded('webp', 75);
+
+echo $encoded;                  // 二进制
+$encoded->save('./a.webp');      // 存盘
+$encoded->mediaType();           // image/webp
+~~~
+
+常用的输出形态还有三个快捷方法，以及"编码后 MIME"的读取：
+
+~~~
+$uri    = \hulang\Image::open('./a.jpg')->dataUri('webp', 40);  // data:image/webp;base64,....
+$base64 = \hulang\Image::open('./a.jpg')->base64('png');        // 不带 data: 前缀
+$stream = \hulang\Image::open('./a.jpg')->stream('webp', 40);   // resource，可交给 fwrite / stream_copy
+
+$sourceMime  = \hulang\Image::open('./a.jpg')->mime();          // image/jpeg（源文件）
+$encodedMime = \hulang\Image::open('./a.jpg')->encodedMime('webp'); // image/webp（编码后）
+~~~
+
+`save()` 与 `output()` 也顺带补强：
+
+~~~
+//不传路径直接覆盖原图，格式沿用源文件类型
+\hulang\Image::open('./a.jpg')->thumb(800, 800)->save();
+
+//第五个参数透传编码参数，strip / progressive / indexed 等都能用
+\hulang\Image::open('./a.jpg')->save('./b.jpg', 'jpg', 60, true, ['strip' => true, 'progressive' => false]);
+
+//output() 可指定类型当场转码，Content-Type 与 Content-Length 按编码结果自动写
+\hulang\Image::open('./a.jpg')->output('webp', 70);
+~~~
+
+`ImageKit` 的静态版参数顺序仍是「源图 → 目标格式 → 质量 → 其它参数」：
+
+~~~
+\hulang\ImageKit::encodeUsingFileExtension('./a.jpg', 'webp', 70);
+\hulang\ImageKit::encodeUsingFormat('./a.jpg', 'png');
+\hulang\ImageKit::encodeUsingMediaType('./a.jpg', 'image/webp', 60);
+\hulang\ImageKit::encodeUsingPath('./a.jpg', './out/cover.avif', 60);
+\hulang\ImageKit::encodeUsingEncoder('./a.jpg', new \Intervention\Image\Encoders\WebpEncoder(quality: 65));
+
+\hulang\ImageKit::encoded('./a.jpg', 'webp');
+\hulang\ImageKit::dataUri('./a.jpg', 'webp', 40);
+\hulang\ImageKit::base64('./a.jpg', 'png');
+\hulang\ImageKit::stream('./a.jpg', 'webp', 40);
+\hulang\ImageKit::encodedMime('./a.jpg', 'webp');
+~~~
+
+**格式支持范围**：本包固定使用 GD 驱动，能真正编码的只有 GD 编译进去的格式。
+
+| 格式 | 当前 GD 驱动 | 说明 |
+| --- | --- | --- |
+| jpg / png / gif / webp / bmp / avif | 支持 | 本机 GD 已全部编译，已逐个实测 |
+| tiff / heic / ico / jp2 / jxl | 不支持 | 只有 Imagick 驱动能编码，当前驱动下调用会抛异常，不建议在生产里用 |
+
+另外两点口径：
+
+- `save()` 的第二个参数仍然是图像类型（不传则沿用源文件类型）；要"按目标路径的扩展名转格式"，请用 `encodeUsingPath()` 拿二进制再 `EncodedImage::save()`，或在 `save()` 显式传类型；
+- `encoded()` 返回的 `EncodedImage` 是 Intervention 原生对象，属于进阶出口，正常业务用 `encode()` / `dataUri()` / `base64()` 就够了。
+
 ## 与旧版（手写 GD 实现）的差异
 
 | 项目 | 说明 |
@@ -158,9 +247,9 @@ $binary = \hulang\ImageKit::encode('./a.jpg', 'webp', 80);
 
 | 文件 | 改动 |
 | --- | --- |
-| `src/Image.php` | 底层换为 Intervention Image 4.x，公共 API 不变；新增字体路径解析（中文目录兜底）、隔行 GIF 合法性兜底、`auto` 取色的越界保护；另新增 `orient / trim / sharpen / blur / grayscale / brightness / contrast / pixelate / resizeCanvas / cover / contain / fillTransparentAreas / insert / encode / count / isAnimated / loops / setLoops / removeAnimation / sliceAnimation / resolution / setResolution / colors` 共 23 个图像处理与查询方法 |
+| `src/Image.php` | 底层换为 Intervention Image 4.x，公共 API 不变；新增字体路径解析（中文目录兜底）、隔行 GIF 合法性兜底、`auto` 取色的越界保护；另新增 `orient / trim / sharpen / blur / grayscale / brightness / contrast / pixelate / resizeCanvas / cover / contain / fillTransparentAreas / insert / encode / count / isAnimated / loops / setLoops / removeAnimation / sliceAnimation / resolution / setResolution / colors` 共 23 个图像处理与查询方法；再接 Intervention「Image Output」一节，新增 `encoded / encodeUsingFileExtension / encodeUsingFormat / encodeUsingMediaType / encodeUsingPath / encodeUsingEncoder / dataUri / base64 / stream / encodedMime` 共 10 个编码输出方法，`save()` 支持不传路径覆盖原图与编码参数透传，`output()` 支持指定类型转码并按编码结果写响应头 |
 | `src/ImageConstants.php` | 新增常量 trait：17 个 `THUMB_*` / `WATER_*` / `FLIP_*` 常量，另加 9 个 `POS_*` 位置常量，共 26 个集中定义，`Image` 与 `ImageKit` 通过 `use` 共用；trait 内附带 `alignmentOf()`，把位置常量翻译成底层对齐字符串 |
-| `src/ImageKit.php` | 新增静态快捷入口类：不继承 `Image`，每个方法按「打开源图 → 处理 → 保存」执行，参数为「源文件、目标文件、原方法参数」；上述新增方法均提供对应的静态一步到位版本 |
+| `src/ImageKit.php` | 新增静态快捷入口类：不继承 `Image`，每个方法按「打开源图 → 处理 → 保存」执行，参数为「源文件、目标文件、原方法参数」；上述新增方法均提供对应的静态一步到位版本；编码输出方法同样是「源图 → 目标格式 → 质量 → 其它参数」，并额外提供 `encoded / dataUri / base64 / stream / encodedMime` |
 | `src/ImageIntervention.php` | 历史类名，静态方法全部继承自 `hulang\ImageKit`，不再提供 `open()` 链式写法 |
 | `src/image/gif/*` | 已删除（`Gif.php`、`Decoder.php`、`Encoder.php`），多帧处理由 Intervention 原生完成 |
 | `composer.json` | 依赖 `intervention/image: ^4.4`、`ext-mbstring`；`php` 约束由 `>=8.0` 改为 `>=8.3`；开发依赖 `phpunit/phpunit ^9.6` |
@@ -174,11 +263,11 @@ composer install
 php vendor/phpunit/phpunit/phpunit
 ~~~
 
-当前结果：`OK (21 tests, 91 assertions)`。
+当前结果：`OK (35 tests, 132 assertions)`。
 
 另外提供两个不依赖 PHPUnit 的单文件自检脚本，覆盖打开、缩放、裁剪、水印、文字、旋转、翻转、GIF 处理与保存：
 
 ~~~
 php tests/php8-check.php          # 13 项基础自检
-php tests/intervention-check.php  # 70 项 ImageKit 静态 API 自检
+php tests/intervention-check.php  # 86 项 ImageKit 静态 API 自检
 ~~~

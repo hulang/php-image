@@ -10,6 +10,8 @@
 
 namespace hulang;
 
+use Intervention\Image\Interfaces\EncoderInterface;
+
 /**
  * 图片处理类（静态快捷方式，内部调用 hulang\Image）
  *
@@ -534,15 +536,185 @@ class ImageKit
      *
      * @param string      $source  源图片路径
      * @param null|string $type    目标类型，如 jpg、png、webp；不传则沿用源类型
-     * @param integer     $quality 质量 0-100，只对 JPEG / WebP 生效
+     * @param integer     $quality 质量 0-100，对 JPEG / WebP / AVIF 生效
+     * @param array       $options 其它编码参数，如 ['strip' => true]
      *
      * @return string 图片二进制字符串
      * @throws image\Exception
      */
-    public static function encode($source, $type = null, $quality = 80)
+    public static function encode($source, $type = null, $quality = 80, array $options = [])
     {
         //打开源图后直接编码返回
-        return Image::open($source)->encode($type, $quality);
+        return Image::open($source)->encode($type, $quality, $options);
+    }
+
+    /**
+     * 返回编码后的图像对象（Intervention 的 EncodedImage）
+     *
+     * 需要自己决定编码结果怎么处理时用（强转字符串、存盘、转 data uri / stream、读 MIME）。
+     *
+     * @param string      $source  源图片路径
+     * @param null|string $type    目标类型，不传沿用源类型
+     * @param integer     $quality 质量 0-100
+     * @param array       $options 其它编码参数
+     *
+     * @return \Intervention\Image\EncodedImage 编码对象
+     * @throws image\Exception
+     */
+    public static function encoded($source, $type = null, $quality = 80, array $options = [])
+    {
+        //打开后取编码对象
+        return Image::open($source)->encoded($type, $quality, $options);
+    }
+
+    /**
+     * 按文件扩展名编码，返回二进制（不写文件）
+     *
+     * @param string      $source    源图片路径
+     * @param null|string $extension 扩展名，如 webp；不传沿用源类型
+     * @param integer     $quality   质量 0-100
+     * @param array       $options   其它编码参数
+     *
+     * @return string 图片二进制字符串
+     * @throws image\Exception
+     */
+    public static function encodeUsingFileExtension($source, $extension = null, $quality = 80, array $options = [])
+    {
+        //按扩展名编码
+        return Image::open($source)->encodeUsingFileExtension($extension, $quality, $options);
+    }
+
+    /**
+     * 按 Format 编码（枚举或 'jpg' 这类字符串）
+     *
+     * @param string                            $source  源图片路径
+     * @param \Intervention\Image\Format|string $format  目标格式
+     * @param integer                           $quality 质量 0-100
+     * @param array                             $options 其它编码参数
+     *
+     * @return string 图片二进制字符串
+     * @throws image\Exception
+     */
+    public static function encodeUsingFormat($source, $format, $quality = 80, array $options = [])
+    {
+        //按格式编码
+        return Image::open($source)->encodeUsingFormat($format, $quality, $options);
+    }
+
+    /**
+     * 按 MIME 类型编码，如 'image/webp'
+     *
+     * @param string                               $source    源图片路径
+     * @param string|\Intervention\Image\MediaType  $mediaType MIME 类型
+     * @param integer                              $quality   质量 0-100
+     * @param array                                $options   其它编码参数
+     *
+     * @return string 图片二进制字符串
+     * @throws image\Exception
+     */
+    public static function encodeUsingMediaType($source, $mediaType, $quality = 80, array $options = [])
+    {
+        //按 MIME 编码
+        return Image::open($source)->encodeUsingMediaType($mediaType, $quality, $options);
+    }
+
+    /**
+     * 按目标文件路径编码（只取扩展名，不写文件）
+     *
+     * @param string  $source  源图片路径
+     * @param string  $path    目标文件路径，仅用于判断格式
+     * @param integer $quality 质量 0-100
+     * @param array   $options 其它编码参数
+     *
+     * @return string 图片二进制字符串
+     * @throws image\Exception
+     */
+    public static function encodeUsingPath($source, $path, $quality = 80, array $options = [])
+    {
+        //按路径扩展名编码
+        return Image::open($source)->encodeUsingPath($path, $quality, $options);
+    }
+
+    /**
+     * 用指定的编码器对象编码
+     *
+     * @param string                                          $source  源图片路径
+     * @param \Intervention\Image\Interfaces\EncoderInterface $encoder 编码器对象
+     *
+     * @return string 图片二进制字符串
+     * @throws image\Exception
+     */
+    public static function encodeUsingEncoder($source, EncoderInterface $encoder)
+    {
+        //交给编码器对象处理
+        return Image::open($source)->encodeUsingEncoder($encoder);
+    }
+
+    /**
+     * 编码成 data uri（`data:image/webp;base64,....`）
+     *
+     * @param string      $source  源图片路径
+     * @param null|string $type    目标类型，不传沿用源类型
+     * @param integer     $quality 质量 0-100
+     * @param array       $options 其它编码参数
+     *
+     * @return string data uri 字符串
+     * @throws image\Exception
+     */
+    public static function dataUri($source, $type = null, $quality = 80, array $options = [])
+    {
+        //编码后包成 data uri
+        return Image::open($source)->dataUri($type, $quality, $options);
+    }
+
+    /**
+     * 编码成 base64 字符串（不带 data: 前缀）
+     *
+     * @param string      $source  源图片路径
+     * @param null|string $type    目标类型，不传沿用源类型
+     * @param integer     $quality 质量 0-100
+     * @param array       $options 其它编码参数
+     *
+     * @return string base64 字符串
+     * @throws image\Exception
+     */
+    public static function base64($source, $type = null, $quality = 80, array $options = [])
+    {
+        //编码后转 base64
+        return Image::open($source)->base64($type, $quality, $options);
+    }
+
+    /**
+     * 编码后转成流资源
+     *
+     * @param string      $source  源图片路径
+     * @param null|string $type    目标类型，不传沿用源类型
+     * @param integer     $quality 质量 0-100
+     * @param array       $options 其它编码参数
+     *
+     * @return resource 图像流
+     * @throws image\Exception
+     */
+    public static function stream($source, $type = null, $quality = 80, array $options = [])
+    {
+        //编码后转流
+        return Image::open($source)->stream($type, $quality, $options);
+    }
+
+    /**
+     * 返回编码后的真实 MIME 类型
+     *
+     * @param string      $source  源图片路径
+     * @param null|string $type    目标类型，不传沿用源类型
+     * @param integer     $quality 质量 0-100
+     *
+     * @return string 如 image/webp
+     * @throws image\Exception
+     */
+    public static function encodedMime($source, $type = null, $quality = 80)
+    {
+        //编码后的 MIME
+        return Image::open($source)->encodedMime($type, $quality);
     }
 
     /**
@@ -731,13 +903,14 @@ class ImageKit
      * @param string      $source    源图片路径
      * @param string      $save      保存路径
      * @param null|string $type      图像类型，不传则按目标文件扩展名
-     * @param int         $quality   图像质量（JPEG / WebP 有效）
-     * @param bool        $interlace 是否对 JPEG 图像设置隔行扫描
+     * @param int         $quality   图像质量（JPEG / WebP / AVIF 有效）
+     * @param bool        $interlace 是否隔行 / 渐进扫描
+     * @param array       $options   其它编码参数，如 ['strip' => true]
      *
      * @return string 实际写入的目标文件路径
      * @throws image\Exception
      */
-    public static function save($source, $save, $type = null, $quality = 80, $interlace = true)
+    public static function save($source, $save, $type = null, $quality = 80, $interlace = true, array $options = [])
     {
         //打开源图
         $image = Image::open($source);
@@ -748,7 +921,7 @@ class ImageKit
         }
 
         //写入文件
-        $image->save($save, $type, $quality, $interlace);
+        $image->save($save, $type, $quality, $interlace, $options);
 
         //返回实际写入的路径
         return $save;
@@ -759,14 +932,17 @@ class ImageKit
      *
      * 注意：内部会在输出后 exit，只能放在脚本最后一步。
      *
-     * @param string $source 源图片路径
+     * @param string      $source  源图片路径
+     * @param null|string $type    输出类型，不传沿用源类型；传 webp 可当场转码输出
+     * @param integer     $quality 质量 0-100
+     * @param array       $options 其它编码参数
      * @return void
      * @throws image\Exception
      */
-    public static function output($source)
+    public static function output($source, $type = null, $quality = 80, array $options = [])
     {
         //打开源图后直接输出，不再保存
-        Image::open($source)->output();
+        Image::open($source)->output($type, $quality, $options);
     }
 
     /**

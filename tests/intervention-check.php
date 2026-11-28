@@ -369,6 +369,53 @@ check(
     ]) && ImageKit::POS_NORTHWEST === ImageKit::WATER_NORTHWEST
 );
 
+/* 23. 图片输出：扩展名 / 格式 / MIME / 路径 / 编码器对象，以及 data uri、base64、stream */
+$webp = ImageKit::encodeUsingFileExtension($src, 'webp', 70);
+$webpInfo = getimagesizefromstring($webp);
+check('encodeUsingFileExtension()', 'image/webp' === $webpInfo['mime'], $webpInfo['mime']);
+
+$png = ImageKit::encodeUsingFormat($src, 'png');
+check('encodeUsingFormat()', 'image/png' === getimagesizefromstring($png)['mime']);
+
+$webp = ImageKit::encodeUsingMediaType($src, 'image/webp', 60);
+check('encodeUsingMediaType()', 'image/webp' === getimagesizefromstring($webp)['mime']);
+
+$avifPath = $out . 'encode-not-written.avif';
+$avif     = ImageKit::encodeUsingPath($src, $avifPath, 60);
+check('encodeUsingPath() 输出 avif', 'image/avif' === getimagesizefromstring($avif)['mime']);
+check('encodeUsingPath() 不落盘', !is_file($avifPath));
+
+$webp = ImageKit::encodeUsingEncoder($src, new \Intervention\Image\Encoders\WebpEncoder(quality: 30, strip: true));
+check('encodeUsingEncoder()', 'image/webp' === getimagesizefromstring($webp)['mime'], strlen($webp) . 'B');
+
+$encoded = ImageKit::encoded($src, 'webp', 50);
+check('encoded() 返回编码对象', $encoded instanceof \Intervention\Image\EncodedImage);
+check('encoded()->mediaType()', 'image/webp' === $encoded->mediaType(), $encoded->mediaType());
+check('encoded() 强转即二进制', 'image/webp' === getimagesizefromstring((string) $encoded)['mime']);
+
+$uri = ImageKit::dataUri($src, 'webp', 40);
+check('dataUri() 前缀正确', 0 === strpos($uri, 'data:image/webp;base64,'));
+
+$b64 = ImageKit::base64($src, 'png');
+check('base64() 可解回 png', 'image/png' === getimagesizefromstring(base64_decode($b64))['mime']);
+
+$stream = ImageKit::stream($src, 'webp', 40);
+check('stream() 返回 resource', is_resource($stream));
+check('stream() 内容可解析', 'image/webp' === getimagesizefromstring(stream_get_contents($stream))['mime']);
+
+check('encodedMime()', 'image/webp' === ImageKit::encodedMime($src, 'webp'), ImageKit::encodedMime($src, 'webp'));
+
+$copy = $out . 'overwrite.jpg';
+copy($src, $copy);
+\hulang\Image::open($copy)->thumb(100, 100)->save(null, 'jpg', 50);
+$size = ImageKit::size($copy);
+check('save(null) 可覆盖原文件', 100 === $size[0], "{$size[0]}x{$size[1]}");
+
+check(
+    'encode() 支持 strip 编码参数',
+    'image/jpeg' === getimagesizefromstring(ImageKit::encode($src, 'jpg', 50, ['strip' => true]))['mime']
+);
+
 echo PHP_EOL . "通过 {$pass} 项，失败 {$fail} 项" . PHP_EOL;
 
 
