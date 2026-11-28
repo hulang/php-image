@@ -16,17 +16,17 @@
 
 对外契约逐项对齐：
 
+- `open()` 接受 `\SplFileInfo` 或字符串路径，异常类型仍是 `hulang\image\Exception`；
 - 6 个 `THUMB_*`（`SCALING / FILLED / CENTER / NORTHWEST / SOUTHEAST / FIXED`）、9 个 `WATER_*`、`FLIP_X` / `FLIP_Y` 常量全部保留，集中定义在 `src/ImageConstants.php` 的 trait 中，`Image` 与 `ImageKit` 共用同一份值；
 - 另新增 9 个 `POS_*` 位置常量（`POS_NORTHWEST` … `POS_SOUTHEAST`，编号 1-9 与 `WATER_*` 完全一致），可直接作为 `cover / contain / resizeCanvas / insert` 的 `$position` 参数，也兼容 `'center'`、`'top-left'` 这类原生字符串；
-- `save($pathname, $type = null, $quality = 80, $interlace = true)`、`crop($w, $h, $x = 0, $y = 0, $width = null, $height = null)`、`thumb($width, $height, $type = self::THUMB_SCALING)`、`water($source, $locate = self::WATER_SOUTHEAST, $alpha = 100)`、`text($text, $font, $size, $color = '#00000000', $locate = self::WATER_SOUTHEAST, $offset = 0, $angle = 0)` 签名不变；
-- `output() / width() / height() / type() / mime() / size() / rotate() / flip() / __destruct()` 同样可用；
+- 原有方法签名不变：`save($pathname, $type = null, $quality = 80, $interlace = true)`、`crop($w, $h, $x = 0, $y = 0, $width = null, $height = null)`、`thumb($width, $height, $type = self::THUMB_SCALING)`、`water($source, $locate = self::WATER_SOUTHEAST, $alpha = 100)`、`text($text, $font, $size, $color = '#00000000', $locate = self::WATER_SOUTHEAST, $offset = 0, $angle = 0)`；
+- 原有读取与输出方法同样可用：`output() / width() / height() / type() / mime() / size() / rotate() / flip() / __destruct()`；
 - 新增图像处理方法：`orient() / trim() / sharpen() / blur() / grayscale() / brightness() / contrast() / pixelate() / fillTransparentAreas()`；
-- 新增尺寸与变换方法：`resizeCanvas() / cover() / contain()`、`insert()`（按坐标自由贴图）、`encode()`（直接返回二进制、不写文件）；
+- 新增尺寸与变换方法：`resizeCanvas() / cover() / contain()`、`insert()`（按坐标自由贴图）；
 - 新增动图方法：`count() / isAnimated() / loops() / setLoops() / removeAnimation() / sliceAnimation()`；
 - 新增元信息方法：`resolution() / setResolution()`（DPI）、`colors()`（提取主色）；
-- 新增图片输出方法（对齐 Intervention「Image Output」）：`encoded() / encodeUsingFileExtension() / encodeUsingFormat() / encodeUsingMediaType() / encodeUsingPath() / encodeUsingEncoder() / dataUri() / base64() / stream() / encodedMime()`；`save()` 支持不传路径覆盖原图、第五个参数透传编码参数（`strip`、`indexed` 等），`output()` 支持指定类型当场转码；
-- 以上方法在 `Image` 上是链式调用，在 `ImageKit` 上都有对应的静态一步到位版本；
-- `open()` 接受 `\SplFileInfo` 或字符串路径，异常类型仍是 `hulang\image\Exception`。
+- 新增图片输出方法（对齐 Intervention「Image Output」）：`encode() / encoded() / encodeUsingFileExtension() / encodeUsingFormat() / encodeUsingMediaType() / encodeUsingPath() / encodeUsingEncoder() / dataUri() / base64() / stream() / encodedMime()`；`save()` 支持不传路径覆盖原图、第五个参数透传编码参数（`strip`、`indexed` 等），`output()` 支持指定类型当场转码；
+- 以上方法在 `Image` 上是链式调用，在 `ImageKit` 上都有对应的静态一步到位版本。
 
 ## 安装
 
@@ -251,7 +251,6 @@ $encodedMime = \hulang\Image::open('./a.jpg')->encodedMime('webp'); // image/web
 | `src/ImageConstants.php` | 新增常量 trait：17 个 `THUMB_*` / `WATER_*` / `FLIP_*` 常量，另加 9 个 `POS_*` 位置常量，共 26 个集中定义，`Image` 与 `ImageKit` 通过 `use` 共用；trait 内附带 `alignmentOf()`，把位置常量翻译成底层对齐字符串 |
 | `src/ImageKit.php` | 新增静态快捷入口类：不继承 `Image`，每个方法按「打开源图 → 处理 → 保存」执行，参数为「源文件、目标文件、原方法参数」；上述新增方法均提供对应的静态一步到位版本；编码输出方法同样是「源图 → 目标格式 → 质量 → 其它参数」，并额外提供 `encoded / dataUri / base64 / stream / encodedMime` |
 | `src/ImageIntervention.php` | 历史类名，静态方法全部继承自 `hulang\ImageKit`，不再提供 `open()` 链式写法 |
-| `src/image/gif/*` | 已删除（`Gif.php`、`Decoder.php`、`Encoder.php`），多帧处理由 Intervention 原生完成 |
 | `composer.json` | 依赖 `intervention/image: ^4.4`、`ext-mbstring`；`php` 约束由 `>=8.0` 改为 `>=8.3`；开发依赖 `phpunit/phpunit ^9.6` |
 | `tests/autoload.php`、`tests/php8-check.php` | 移除对 gif 目录的手动 `require`，改走 Composer 自动加载 |
 | `phpunit.xml` | PHPUnit 9 配置格式，测试文件按 `*Test.php` 匹配 |
